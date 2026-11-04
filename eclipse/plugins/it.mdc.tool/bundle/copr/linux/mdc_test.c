@@ -648,6 +648,7 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
     struct mdc_transfer result;
     struct mdc_transfer completed[MDC_TEST_CHANNELS];
     struct timespec begin, end;
+    struct timespec end1;
     int mode = mode_index(mode_id);
     uint32_t active_mask = mdc_test_mode_membership_known[mode] ?
                            mdc_test_mode_active_masks[mode] : UINT32_MAX;
@@ -733,8 +734,7 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
         perror("clock_gettime end");
         return -1;
     }
-    printf("Mode %s (id=%u): DMA submission-to-completion time = %.6f ms\n",
-           mdc_test_modes[mode].name, mode_id, elapsed_ms(begin, end));
+
     for (i = 0; i < MDC_TEST_CHANNELS; ++i) {
         if ((active_mask & (UINT32_C(1) << i)) == 0u)
             continue;
@@ -745,24 +745,63 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
         const struct mdc_test_port *p = &mdc_test_ports[i];
         struct file_binding *b = &options->bindings[i];
         uint32_t actual = 0;
+
         if ((active_mask & (UINT32_C(1) << i)) == 0u ||
             p->direction != MDC_S2MM)
             continue;
+
         if (mdc_fetch(fd, i, b->output_words,
                       (uint32_t)(b->output_count * sizeof(uint32_t)),
                       &actual) != 0) {
-            fprintf(stderr, "MDC_FETCH %s: %s\n", p->name, strerror(errno));
+            fprintf(stderr, "MDC_FETCH %s: %s\n",
+                    p->name, strerror(errno));
             return -1;
         }
+
         if (actual != b->output_count * sizeof(uint32_t)) {
             fprintf(stderr, "%s: received %u bytes, expected %zu\n",
-                    p->name, actual, b->output_count * sizeof(uint32_t));
+                    p->name, actual,
+                    b->output_count * sizeof(uint32_t));
             return -1;
         }
-        if (write_words(b->output_path, b->output_words, b->output_count,
-                        p->token_bits) != 0 || compare_words(p, b) != 0)
+    }
+     /* Stop the second timer once, after every output is in userspace. */
+    if (clock_gettime(CLOCK_MONOTONIC_RAW, &end1) != 0) {
+        perror("clock_gettime end1");
+        return -1;
+    }
+
+    /* Both timed intervals have ended. */
+    printf("Mode %s (id=%u): DMA submission-to-completion time = %.6f ms\n",
+           mdc_test_modes[mode].name, mode_id, elapsed_ms(begin, end));
+
+    printf("Mode %s (id=%u): Userspace input-to-output time = %.6f ms\n",
+           mdc_test_modes[mode].name, mode_id, elapsed_ms(begin, end1));
+
+    for (i = 0; i < MDC_TEST_CHANNELS; ++i) {
+        if ((active_mask & (UINT32_C(1) << i)) == 0u)
+            continue;
+
+        printf("%s completed: status=0x%08" PRIX32 " bytes=%u\n",
+               mdc_test_ports[i].name,
+               completed[i].status, completed[i].actual);
+    }
+
+    /* File writing and numerical verification are outside both timers. */
+    for (i = 0; i < MDC_TEST_CHANNELS; ++i) {
+        const struct mdc_test_port *p = &mdc_test_ports[i];
+        struct file_binding *b = &options->bindings[i];
+
+        if ((active_mask & (UINT32_C(1) << i)) == 0u ||
+            p->direction != MDC_S2MM)
+            continue;
+
+        if (write_words(b->output_path, b->output_words,
+                        b->output_count, p->token_bits) != 0 ||
+            compare_words(p, b) != 0)
             return -1;
     }
+
     return 0;
 }
 
