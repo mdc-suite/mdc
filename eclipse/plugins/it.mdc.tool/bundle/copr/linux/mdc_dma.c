@@ -149,7 +149,7 @@ static long mdc_ioctl_locked(struct mdc_device *d, unsigned int cmd,
       return -EBUSY;
     if (!reg.offset && !valid_control(reg.value))
       return -EINVAL;
-    if (reg.offset && (!reg.value || reg.value > MDC_BUFFER_BYTES / 4))
+    if (reg.offset && (!reg.value || reg.value > MDC_BUFFER_BYTES / mdc_output_bytes[reg.offset / 4 - 1]))
       return -EINVAL;
     writel(reg.value, d->control + reg.offset);
     return 0;
@@ -163,7 +163,7 @@ static long mdc_ioctl_locked(struct mdc_device *d, unsigned int cmd,
   c = &d->channel[t.channel];
   b = bank(t.channel);
   if (cmd == MDC_SUBMIT) {
-    if (!t.length || t.length % 4 || t.length > MDC_BUFFER_BYTES ||
+    if (!t.length || t.length % mdc_transport_bytes[t.channel] || t.length > MDC_BUFFER_BYTES ||
         t.timeout_ms)
       return -EINVAL;
     if (c->active)
@@ -230,7 +230,7 @@ static long mdc_ioctl_locked(struct mdc_device *d, unsigned int cmd,
     c->actual = mdc_directions[t.channel] == MDC_MM2S
                     ? c->length
                     : readl(c->regs + b + 0x28);
-    if (!c->actual || c->actual > c->length || c->actual % 4) {
+    if (!c->actual || c->actual > c->length || c->actual % mdc_transport_bytes[t.channel]) {
       reset_all(d);
       return -EIO;
     }

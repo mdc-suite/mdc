@@ -68,6 +68,7 @@ public final class AcceleratorManifestPrinter {
                     known ? (identity && mapping == null ? "single_network_identity" : "original_network_ports_and_vertex_map")
                           : "unavailable"));
             }
+
             Set<String> configuredNames = new HashSet<>(finalIds.values());
             if (vertexMaps != null) {
                 for (String name : vertexMaps.keySet()) {
@@ -84,6 +85,9 @@ public final class AcceleratorManifestPrinter {
                     }
                 }
             }
+            
+            if (preMerged)    PremergedPortMembership.apply(network, ports, modes);
+        
             CoprocessorSpec spec = new CoprocessorSpec(network.getSimpleName(), part, board,
                 hasSwitches, ports, modes, warnings);
             Files.createDirectories(outputRoot);
@@ -134,7 +138,8 @@ public final class AcceleratorManifestPrinter {
             if (id == null) throw new IllegalArgumentException("boundary mapping refers to missing " + direction + ": " + mapped);
             if (active.contains(id)) throw new IllegalArgumentException("two original boundary ports collapse onto " + id);
             active.add(id);
-        }
+            }
+           
         return true;
     }
 }

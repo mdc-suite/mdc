@@ -1323,7 +1323,7 @@ class WrapperPrinter {
 		«ELSE»
 		«FOR input :inputMap.keySet»
 		assign s«getLongId(inputMap.get(input))»_axis_tready = «IF !protocolManager.isNegMatchingWrapMapping(protocolManager.getFullChannelWrapCommSignalID())»!«ENDIF»«input.getName()»_full;
-		assign «input.getName()»_data = s«getLongId(inputMap.get(input))»_axis_tdata«IF protocolManager.getDataSize(input)<32» [«protocolManager.getDataSize(input)-1» : 0]«ENDIF»;
+		assign «input.getName()»_data = s«getLongId(inputMap.get(input))»_axis_tdata«IF protocolManager.getDataSize(input)<CoprocessorSpec.transportBits(protocolManager.getDataSize(input))» [«protocolManager.getDataSize(input)-1» : 0]«ENDIF»;
 		//assign = s«getLongId(inputMap.get(input))»_axis_tkeep;
 		//assign = s«getLongId(inputMap.get(input))»_axis_tlast;
 		assign «input.getName()»_push = s«getLongId(inputMap.get(input))»_axis_tvalid & s«getLongId(inputMap.get(input))»_axis_tready;
@@ -1331,7 +1331,7 @@ class WrapperPrinter {
 		«ENDFOR»
 		«FOR output : outputMap.keySet()»
 		assign m«getLongId(outputMap.get(output))»_axis_tvalid = «output.getName()»_push;
-		assign m«getLongId(outputMap.get(output))»_axis_tdata = «IF protocolManager.getDataSize(output)<32»{{«32-protocolManager.getDataSize(output)»{1'b0}},«ENDIF»«output.getName()»_data«IF protocolManager.getDataSize(output)<32»}«ENDIF»;
+		assign m«getLongId(outputMap.get(output))»_axis_tdata = «IF protocolManager.getDataSize(output)<CoprocessorSpec.transportBits(protocolManager.getDataSize(output))»{{«CoprocessorSpec.transportBits(protocolManager.getDataSize(output))-protocolManager.getDataSize(output)»{1'b0}},«ENDIF»«output.getName()»_data«IF protocolManager.getDataSize(output)<CoprocessorSpec.transportBits(protocolManager.getDataSize(output))»}«ENDIF»;
 		assign m«getLongId(outputMap.get(output))»_axis_tkeep = {(C_M«getLongId(outputMap.get(output))»_AXIS_TDATA_WIDTH/8){1'b1}};
 		//assign m«getLongId(outputMap.get(output))»_axis_tlast = 1'b0;
 		assign «output.getName()»_full = !m«getLongId(outputMap.get(output))»_axis_tready;
@@ -1486,11 +1486,11 @@ class WrapperPrinter {
 			«ENDIF»
 			«ELSE»
 			«FOR input : inputMap.keySet»// Parameters of Axi Slave Bus Interface S«getLongId(inputMap.get(input))»_AXIS
-			parameter integer C_S«getLongId(inputMap.get(input))»_AXIS_TDATA_WIDTH	= «CoprocessorSpec.STREAM_WORD_BITS»,
+			parameter integer C_S«getLongId(inputMap.get(input))»_AXIS_TDATA_WIDTH	= «CoprocessorSpec.transportBits(protocolManager.getDataSize(input))»,
 			«ENDFOR»
 
 			«FOR output : outputMap.keySet»// Parameters of Axi Master Bus Interface M«getLongId(outputMap.get(output))»_AXIS
-			parameter integer C_M«getLongId(outputMap.get(output))»_AXIS_TDATA_WIDTH	= «CoprocessorSpec.STREAM_WORD_BITS»,
+			parameter integer C_M«getLongId(outputMap.get(output))»_AXIS_TDATA_WIDTH	= «CoprocessorSpec.transportBits(protocolManager.getDataSize(output))»,
 			parameter integer C_M«getLongId(outputMap.get(output))»_AXIS_START_COUNT	= 32,
 			«ENDFOR»
 			«ENDIF»

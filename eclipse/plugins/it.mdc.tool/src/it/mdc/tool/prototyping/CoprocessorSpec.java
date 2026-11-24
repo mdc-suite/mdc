@@ -14,7 +14,13 @@ import java.util.Set;
  * Java 8 compatible; no Eclipse, ORCC or JSON-library dependency.
  */
 public final class CoprocessorSpec {
-    public static final int STREAM_WORD_BITS = 32;
+    public static final int STREAM_WORD_BITS = 32; // minimum, retained for legacy callers
+    public static final int MAX_STREAM_WORD_BITS = 128;
+    public static int transportBits(int tokenBits) {
+        if (tokenBits < 1 || tokenBits > MAX_STREAM_WORD_BITS)
+            throw new IllegalArgumentException("KV260 token width must be between 1 and 128 bits: " + tokenBits);
+        return tokenBits <= 32 ? 32 : tokenBits <= 64 ? 64 : 128;
+    }
     public static final int LEGACY_OUTPUT_COUNTER_BITS = 8;
     public static final int OUTPUT_COUNTER_BITS = 32;
     public static final long CONTROL_BASE = 0xA0010000L;
@@ -78,7 +84,7 @@ public final class CoprocessorSpec {
             require(p.index == (p.direction.equals("input") ? in++ : out++), "port indices must be contiguous from zero");
             require(p.name != null && !p.name.isEmpty(), "missing port name");
             require(ids.add(p.id()) && names.add(p.name), "duplicate port ID/name");
-           require(p.tokenBits > 0 && p.tokenBits <= STREAM_WORD_BITS, "unsupported token width");
+            require(p.tokenBits > 0 && p.tokenBits <= MAX_STREAM_WORD_BITS, "unsupported token width");
             require(p.wrapperBits == p.tokenBits, "protocol data width differs from token width");
         }
         require(in > 0 && out > 0, "at least one input and one output are required");
@@ -116,7 +122,7 @@ public final class CoprocessorSpec {
             portRows.add(object("id", p.id(), "name", p.name, "direction", p.direction,
                 "index", p.index, "token_bits", p.tokenBits, "token_signed", p.signed,
                 "wrapper_data_bits", p.wrapperBits, "axis_interface", p.axis(),
-                "transport_bits", STREAM_WORD_BITS, "bytes_per_token", STREAM_WORD_BITS/8,
+                "transport_bits", transportBits(p.tokenBits), "bytes_per_token", transportBits(p.tokenBits)/8,
                 "packing", "one_token_per_word_low_bits", "semantic_role", null));
             int controller = dmaRows.size();
             dmaRows.add(object("controller", "axi_dma_" + controller, "channel_id", controller,
@@ -149,7 +155,7 @@ public final class CoprocessorSpec {
         Map<String,Object> doc = object("schema_version", 2,
             "generation_stage", "tcl_scripts_emitted", "deployment_ready", false,
             "network", network,
-            "target", object("profile", "kv260-linux-stream32-v2", "part", part, "board_part", board,
+            "target", object("profile", "kv260-linux-stream-auto128-v2", "part", part, "board_part", board,
                 "processor", "ARM", "coupling", "STREAM", "intended_runtime", "linux-uniss-dma"),
             "ports", portRows, "modes", modeRows,
             "metadata_status", object("mode_ids_available", !modes.isEmpty(),

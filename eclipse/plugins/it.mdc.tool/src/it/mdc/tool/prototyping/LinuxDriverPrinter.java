@@ -46,7 +46,21 @@ public final class LinuxDriverPrinter {
             directions.append("MM2S".equals(d.get("direction")) ? "1" : "0");
             bases.append(", ").append(hex(d.get("base_address"))).append("ULL");
         }
-        for(Object p:ports) if("output".equals(map(p).get("direction"))) outputs++;
+        StringBuilder transportBytes=new StringBuilder(), outputBytes=new StringBuilder();
+        for(int i=0;i<ports.size();i++) {
+            Map<?,?> port=map(ports.get(i));
+            if (!port.get("id").equals(map(dmas.get(i)).get("port_id")))
+                throw new IOException("DMA/port order mismatch");
+            int bytes=((Number)port.get("bytes_per_token")).intValue();
+            if ((bytes!=4 && bytes!=8 && bytes!=16) || bufferBytes % bytes != 0)
+                throw new IOException("Invalid per-port transport alignment");
+            if(i>0) transportBytes.append(", ");
+            transportBytes.append(bytes);
+            if("output".equals(port.get("direction"))) {
+                if(outputs++>0) outputBytes.append(", ");
+                outputBytes.append(bytes);
+            }
+        }
         StringBuilder ids=new StringBuilder();
         for(Object value:modes) { if(ids.length()>0)ids.append(", "); ids.append(map(value).get("id")); }
         if(ids.length()==0)ids.append("0"); // sentinel; MDC_MODES stays zero.
@@ -54,6 +68,8 @@ public final class LinuxDriverPrinter {
             "#define MDC_CHANNELS "+dmas.size()+"u\n#define MDC_OUTPUTS "+outputs+"u\n#define MDC_MODES "+modes.size()+"u\n"+
             "#define MDC_BUFFER_BYTES "+bufferBytes+"u\n"+
             "static const unsigned int mdc_directions[MDC_CHANNELS] = {"+directions+"};\n"+
+            "static const unsigned int mdc_transport_bytes[MDC_CHANNELS] = {"+transportBytes+"};\n"+
+            "static const unsigned int mdc_output_bytes[MDC_OUTPUTS] = {"+outputBytes+"};\n"+
             "static const unsigned int mdc_modes[] = {"+ids+"};\n"+
             "static const unsigned long long mdc_bases[MDC_CHANNELS+1] = {"+bases+"};\n#endif\n";
         StringBuilder dts=new StringBuilder("/dts-v1/;\n/plugin/;\n/* Hardware must be loaded separately before this overlay binds.\n * KV260 root address/size cells are both 2. No dma-coherent assertion.\n * This single driver owns all listed register windows.\n */\n/ {\n  fragment@0 {\n    target-path = \"/\";\n    __overlay__ {\n      #address-cells = <2>;\n      #size-cells = <2>;\n      mdc_accel: mdc-accelerator@");

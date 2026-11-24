@@ -479,6 +479,21 @@ public class MDCBackend extends AbstractBackend {
         /// network: doMergingProcess()
         Network resultNetwork = doMergingProcess(copyMap(currMap), true);
 
+        // PICEA premerged XDF: transfer physical-port mode membership to
+        // the generated network before the manifest and Linux files are made.
+        if (enPreMerge) {
+          if (inputFileList.size() != 1)
+            throw new IllegalArgumentException(
+                "Premerged membership expects one physical XDF input");
+          try (java.io.InputStream xdf = inputFileList.get(0).getContents()) {
+            it.mdc.tool.prototyping.PremergedPortMembership.restoreFromXdf(
+                xdf, resultNetwork);
+          } catch (Exception e) {
+            throw new IllegalStateException(
+                "Cannot recover PICEA XDF port membership", e);
+          }
+        }
+        
         /// <li> Generate the resulting network report
         if (!profileEn)
           printer.printReport(currMap, resultNetwork, outputPath, genCopr,

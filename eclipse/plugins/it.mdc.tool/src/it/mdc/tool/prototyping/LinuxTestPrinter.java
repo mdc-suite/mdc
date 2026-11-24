@@ -94,7 +94,7 @@ public final class LinuxTestPrinter {
            .append("struct mdc_test_port {\n")
            .append("    const char *name;\n    unsigned channel;\n")
            .append("    unsigned direction;\n    unsigned token_bits;\n")
-           .append("    unsigned register_offset;\n};\n\n")
+           .append("    unsigned bytes_per_token;\n    unsigned register_offset;\n};\n\n")
            .append("struct mdc_test_mode { unsigned id; const char *name; };\n\n");
 
         out.append("static const struct mdc_test_port mdc_test_ports[MDC_TEST_CHANNELS] = {\n");
@@ -108,6 +108,7 @@ public final class LinuxTestPrinter {
                .append(i).append("u, ")
                .append("output".equals(string(port.get("direction"))) ? "0u" : "1u")
                .append(", ").append(integer(port.get("token_bits"))).append("u, ")
+               .append(integer(port.get("bytes_per_token"))).append("u, ")
                .append(offset).append("u}")
                .append(i + 1 == ports.size() ? "\n" : ",\n");
         }
@@ -217,7 +218,7 @@ public final class LinuxTestPrinter {
             "\n| mode | ID | active ports |\n|---|---:|---|\n" + modeTable +
             "\nUse `./userspace/mdc_test --describe` to print this information on the board. Port names are intentional: do not substitute numeric channel order by hand.\n\n" +
             "## Input and output files\n\n" +
-            "The runner accepts any filename extension, including `.mem`, `.data` and `.txt`. Files contain whitespace-separated unsigned tokens. The default `--format hex` matches Verilog `$readmemh`; `--format dec` reads decimal tokens and `--format auto` recognizes hexadecimal letters or a `0x` prefix. Blank lines, `#` comments and `//` comments are accepted. Verilog address directives (`@`), `x`, and `z` values are rejected deliberately. Each token is checked against its declared width and transferred in the low bits of one 32-bit word.\n\n" +
+            "The runner accepts any filename extension, including `.mem`, `.data` and `.txt`. Files contain whitespace-separated unsigned tokens. The default `--format hex` matches Verilog `$readmemh`; `--format dec` reads decimal tokens and `--format auto` recognizes hexadecimal letters or a `0x` prefix. Blank lines, `#` comments and `//` comments are accepted. Verilog address directives (`@`), `x`, and `z` values are rejected deliberately. Each token is checked against its declared width and transferred in the low bits of one per-port 32-, 64-, or 128-bit word (little-endian bytes; unused high bits zero).\n\n" +
             "An output count is required because a streaming interface has no end-of-packet marker in this profile. Supplying `--expect name=file` obtains the count from the reference file; otherwise supply `--count name=N`. The received output is written as one uppercase hexadecimal token per line.\n\n" +
             "## Example equivalent to the generated Verilog testbench\n\n" +
             "```sh\n./userspace/mdc_test --mode " + firstMode + inputs + outputs +

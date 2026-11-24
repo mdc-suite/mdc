@@ -49,6 +49,8 @@ foreach d $dmas p [dict get $mdc_spec ports] {
     if {[dict get $d port_id] ne [dict get $p id]} {error "DMA/port identity mismatch"}
     set dma [dict get $d controller]
     set axis [dict get $p axis_interface]
+    set transport_bits [dict get $p transport_bits]
+    if {$transport_bits ni {32 64 128}} {error "Unsupported stream transport width"}
     set tx [expr {[dict get $d direction] eq "MM2S"}]
     create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma:7.1 $dma
     set_property -dict [list CONFIG.c_include_sg 0 CONFIG.c_sg_include_stscntrl_strm 0 CONFIG.c_addr_width [dict get $plan dma_address_bits] CONFIG.c_sg_length_width [dict get $plan dma_length_bits] CONFIG.c_include_mm2s $tx CONFIG.c_include_s2mm [expr {!$tx}]] [get_bd_cells $dma]
@@ -59,14 +61,14 @@ foreach d $dmas p [dict get $mdc_spec ports] {
     mdc::wire reset/interconnect_aresetn [list control/${mi}_ARESETN]
     mdc::wire reset/peripheral_aresetn [list $dma/axi_resetn accelerator/${axis}_aresetn]
     if {$tx} {
-        set_property -dict [list CONFIG.c_m_axi_mm2s_data_width 32 CONFIG.c_m_axis_mm2s_tdata_width 32] [get_bd_cells $dma]
+        set_property -dict [list CONFIG.c_m_axi_mm2s_data_width $transport_bits CONFIG.c_m_axis_mm2s_tdata_width $transport_bits] [get_bd_cells $dma]
         mdc::link $dma/M_AXI_MM2S memory/${si}_AXI
         mdc::link $dma/M_AXIS_MM2S accelerator/$axis
         mdc::wire ps/pl_clk0 [list $dma/m_axi_mm2s_aclk]
         mdc::wire zero32/dout [list accelerator/${axis}_data_count]
         set data_space $dma/Data_MM2S
     } else {
-        set_property -dict [list CONFIG.c_m_axi_s2mm_data_width 32 CONFIG.c_s_axis_s2mm_tdata_width 32] [get_bd_cells $dma]
+        set_property -dict [list CONFIG.c_m_axi_s2mm_data_width $transport_bits CONFIG.c_s_axis_s2mm_tdata_width $transport_bits] [get_bd_cells $dma]
         mdc::link $dma/M_AXI_S2MM memory/${si}_AXI
         mdc::link accelerator/$axis $dma/S_AXIS_S2MM
         mdc::wire ps/pl_clk0 [list $dma/m_axi_s2mm_aclk]

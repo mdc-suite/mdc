@@ -6,7 +6,7 @@
  * configuration IDs.  Input, output and reference files are whitespace
  * separated text files.  The default format is hexadecimal, which matches
  * Verilog $readmemh files; .mem, .data and .txt are deliberately treated the
- * same way.  Every token is transported in the low bits of one 32-bit word.
+ * same way.  Every token is transported in the low bits of one per-port 32/64/128-bit word, least significant byte first.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -33,7 +33,6 @@
 #define MDC_TEST_DEVICE "/dev/mdc_accel0"
 #endif
 
-#define MDC_TEST_MAX_WORDS (MDC_TEST_BUFFER_BYTES / 4u)
 #define MDC_TEST_MAX_SPEC 4096u
 
 enum number_format {
@@ -48,9 +47,9 @@ struct file_binding {
     const char *expect_path;
     uint32_t explicit_count;
     bool has_explicit_count;
-    uint32_t *input_words;
-    uint32_t *expected_words;
-    uint32_t *output_words;
+    uint8_t *input_words;
+    uint8_t *expected_words;
+    uint8_t *output_words;
     size_t input_count;
     size_t expected_count;
     size_t output_count;
@@ -108,8 +107,25 @@ static int parse_u32(const char *text, unsigned base, uint32_t *value)
     return 0;
 }
 
+/* Explicit byte representation avoids host endian and integer-width assumptions. */
+struct token128 { unsigned char byte[16]; };
+static unsigned transport_bytes(unsigned bits) { return bits <= 32 ? 4 : bits <= 64 ? 8 : 16; }
+static int token_fits(const struct token128 *v, unsigned bits) {
+    unsigned i;
+    if (!bits || bits > 128) return 0;
+    for (i=bits; i<128; ++i) if (v->byte[i/8] & (1u << (i%8))) return 0;
+    return 1;
+}
+static void token_hex(char *text, const unsigned char *data, unsigned bits) {
+    static const char digits[]="0123456789ABCDEF";
+    unsigned n=(bits+3)/4, i;
+    for(i=0;i<n;i++) { unsigned nib=n-1-i; unsigned v=(data[nib/2] >> (4*(nib%2))) & 15;
+        if(i==0 && bits%4) v &= (1u << (bits%4))-1;
+        text[i]=digits[v]; }
+    text[n]=0;
+}
 static int parse_number(const char *text, enum number_format format,
-                        uint32_t *value)
+                        struct token128 *value)
 {
     char normalized[128];
     size_t n = 0;
@@ -146,7 +162,24 @@ static int parse_number(const char *text, enum number_format format,
             }
         }
     }
-    return parse_u32(normalized, base, value);
+        memset(value, 0, sizeof(*value));
+    p=normalized;
+    if (*p=='+') ++p;
+    if (base==16 && p[0]=='0' && (p[1]=='x' || p[1]=='X')) p+=2;
+    if (!*p) return -1;
+    for (; *p; ++p) {
+        unsigned digit, carry, i;
+        if (*p>='0' && *p<='9') digit=*p-'0';
+        else if (*p>='a' && *p<='f') digit=*p-'a'+10;
+        else if (*p>='A' && *p<='F') digit=*p-'A'+10;
+        else return -1;
+        if(digit>=base) return -1;
+        carry=digit;
+        for(i=0;i<16;i++) { unsigned v=value->byte[i]*base+carry;
+            value->byte[i]=(unsigned char)v; carry=v>>8; }
+        if(carry) return -1;
+    }
+    return 0;
 }
 
 /* Remove comments and return the next whitespace-delimited token. */
@@ -230,12 +263,7 @@ static int next_token(FILE *file, char *token, size_t capacity,
     return 1;
 }
 
-static uint32_t width_mask(unsigned bits)
-{
-    if (bits >= 32u)
-        return UINT32_MAX;
-    return (uint32_t)((UINT64_C(1) << bits) - 1u);
-}
+
 
 static const struct mdc_test_port *find_port(const char *name)
 {
@@ -362,25 +390,26 @@ static int mode_index(uint32_t mode_id)
 }
 
 static int load_words(const char *filename, enum number_format format,
-                      unsigned token_bits, uint32_t **words_out,
+                      unsigned token_bits, uint8_t **words_out,
                       size_t *count_out)
 {
     FILE *file;
-    uint32_t *words;
+    uint8_t *words;
     char token[128];
     unsigned line = 1;
     unsigned token_line = 1;
     size_t count = 0;
-    uint32_t value;
+    struct token128 value;
     int status;
-    uint32_t mask = width_mask(token_bits);
+    unsigned bytes = transport_bytes(token_bits);
+    unsigned max_words = MDC_TEST_BUFFER_BYTES / bytes;
 
     file = fopen(filename, "r");
     if (file == NULL) {
         fprintf(stderr, "%s: %s\n", filename, strerror(errno));
         return -1;
     }
-    words = calloc(MDC_TEST_MAX_WORDS, sizeof(*words));
+    words = calloc(max_words, bytes);
     if (words == NULL) {
         fprintf(stderr, "cannot allocate token buffer for %s\n", filename);
         fclose(file);
@@ -388,10 +417,10 @@ static int load_words(const char *filename, enum number_format format,
     }
     while ((status = next_token(file, token, sizeof(token), &line,
                                 &token_line)) > 0) {
-        if (count == MDC_TEST_MAX_WORDS) {
+        if (count == max_words) {
             fprintf(stderr, "%s: more than %u tokens; increase the generated "
                     "DMA buffer or split the transfer\n", filename,
-                    MDC_TEST_MAX_WORDS);
+                   max_words);
             free(words);
             fclose(file);
             return -1;
@@ -404,15 +433,13 @@ static int load_words(const char *filename, enum number_format format,
             fclose(file);
             return -1;
         }
-        if ((value & ~mask) != 0u) {
-            fprintf(stderr, "%s:%u: value 0x%08" PRIX32
-                    " exceeds the %u-bit port width\n", filename, token_line,
-                    value, token_bits);
+       if (!token_fits(&value, token_bits)) {
+            fprintf(stderr, "%s:%u: token exceeds the %u-bit port width\n", filename, token_line, token_bits);
             free(words);
             fclose(file);
             return -1;
         }
-        words[count++] = value;
+        memcpy(words + count++ * bytes, value.byte, bytes);
     }
     fclose(file);
     if (status < 0 || count == 0u) {
@@ -491,14 +518,14 @@ static int validate_bindings(struct options *options, uint32_t mode_id)
                 return -1;
             }
             if (binding->output_count == 0u ||
-                binding->output_count > MDC_TEST_MAX_WORDS) {
+                binding->output_count > (MDC_TEST_BUFFER_BYTES / port->bytes_per_token)) {
                 fprintf(stderr, "output %s count is outside the generated "
                         "buffer capacity (%u words)\n", port->name,
-                        MDC_TEST_MAX_WORDS);
+                        (MDC_TEST_BUFFER_BYTES / port->bytes_per_token));
                 return -1;
             }
             binding->output_words = calloc(binding->output_count,
-                                           sizeof(*binding->output_words));
+                                           port->bytes_per_token);
             if (binding->output_words == NULL) {
                 fprintf(stderr, "cannot allocate output %s\n", port->name);
                 return -1;
@@ -527,9 +554,9 @@ static void print_description(void)
     printf("ports:\n");
     for (i = 0; i < MDC_TEST_CHANNELS; ++i) {
         const struct mdc_test_port *p = &mdc_test_ports[i];
-        printf("  %s: channel=%u direction=%s token_bits=%u\n", p->name,
+        printf("  %s: channel=%u direction=%s token_bits=%u transport_bytes=%u\n", p->name,
                p->channel, p->direction == MDC_MM2S ? "input" : "output",
-               p->token_bits);
+               p->token_bits, p->bytes_per_token);
     }
     printf("modes:\n");
     for (i = 0; i < MDC_TEST_MODE_COUNT; ++i) {
@@ -547,54 +574,33 @@ static void print_description(void)
     }
 }
 
-static int write_words(const char *filename, const uint32_t *words,
+static int write_words(const char *filename, const uint8_t *words,
                        size_t count, unsigned token_bits)
 {
-    FILE *file = fopen(filename, "w");
-    size_t i;
-    unsigned digits = (token_bits + 3u) / 4u;
-    if (file == NULL) {
-        fprintf(stderr, "%s: %s\n", filename, strerror(errno));
-        return -1;
+     FILE *file=fopen(filename,"w"); size_t i;
+    unsigned bytes=transport_bytes(token_bits); char text[33];
+    if(!file) { perror(filename); return -1; }
+    for(i=0;i<count;i++) {
+        token_hex(text, words+i*bytes, token_bits);
+        if(fprintf(file,"%s\n",text)<0) { fclose(file); return -1; }
     }
-    for (i = 0; i < count; ++i)
-        if (fprintf(file, "%0*" PRIX32 "\n", (int)digits,
-                    words[i] & width_mask(token_bits)) < 0) {
-            fprintf(stderr, "%s: write failed\n", filename);
-            fclose(file);
-            return -1;
-        }
-    if (fclose(file) != 0) {
-        fprintf(stderr, "%s: close failed\n", filename);
-        return -1;
-    }
-    return 0;
+    return fclose(file)==0 ? 0 : -1;
 }
-
 static int compare_words(const struct mdc_test_port *port,
                          const struct file_binding *binding)
 {
-    size_t i;
-    uint32_t mask = width_mask(port->token_bits);
-    if (binding->expected_words == NULL)
-        return 0;
-    if (binding->expected_count != binding->output_count) {
-        fprintf(stderr, "%s: received %zu tokens, expected %zu\n",
-                port->name, binding->output_count, binding->expected_count);
-        return -1;
-    }
-    for (i = 0; i < binding->output_count; ++i) {
-        uint32_t actual = binding->output_words[i] & mask;
-        uint32_t expected = binding->expected_words[i] & mask;
-        if (actual != expected) {
-            fprintf(stderr, "%s: mismatch at token %zu: got 0x%08" PRIX32
-                    ", expected 0x%08" PRIX32 "\n", port->name, i,
-                    actual, expected);
+    size_t i; char actual[33], expected[33];
+    if(!binding->expected_words) return 0;
+    if(binding->expected_count != binding->output_count) return -1;
+    for(i=0;i<binding->output_count;i++) {
+        token_hex(actual,binding->output_words+i*port->bytes_per_token,port->token_bits);
+        token_hex(expected,binding->expected_words+i*port->bytes_per_token,port->token_bits);
+        if(strcmp(actual,expected)) {
+            fprintf(stderr,"%s: mismatch at token %zu: got 0x%s, expected 0x%s\n",port->name,i,actual,expected);
             return -1;
         }
     }
-    printf("%s: reference verified (%zu tokens)\n", port->name,
-           binding->output_count);
+    printf("%s: reference verified (%zu tokens)\n",port->name,binding->output_count);
     return 0;
 }
 
@@ -670,8 +676,8 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
         const struct file_binding *b = &options->bindings[i];
         if ((active_mask & (UINT32_C(1) << i)) == 0u)
             continue;
-        if ((b->input_count > 0u && b->input_count > MDC_TEST_MAX_WORDS) ||
-            (b->output_count > MDC_TEST_MAX_WORDS)) {
+        if ((b->input_count > 0u && b->input_count > (MDC_TEST_BUFFER_BYTES / mdc_test_ports[i].bytes_per_token)) ||
+            (b->output_count > (MDC_TEST_BUFFER_BYTES / mdc_test_ports[i].bytes_per_token))) {
             fprintf(stderr, "channel %s exceeds the driver buffer\n",
                     mdc_test_ports[i].name);
             return -1;
@@ -696,7 +702,7 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
         if ((active_mask & (UINT32_C(1) << i)) == 0u ||
             p->direction != MDC_S2MM)
             continue;
-        bytes = (uint32_t)(b->output_count * sizeof(uint32_t));
+       bytes = (uint32_t)(b->output_count * p->bytes_per_token);
         if (mdc_submit(fd, i, NULL, bytes) != 0) {
             fprintf(stderr, "MDC_SUBMIT output %s: %s\n", p->name,
                     strerror(errno));
@@ -710,7 +716,7 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
         if ((active_mask & (UINT32_C(1) << i)) == 0u ||
             p->direction != MDC_MM2S)
             continue;
-        bytes = (uint32_t)(b->input_count * sizeof(uint32_t));
+        bytes = (uint32_t)(b->input_count * p->bytes_per_token);
         if (mdc_submit(fd, i, b->input_words, bytes) != 0) {
             fprintf(stderr, "MDC_SUBMIT input %s: %s\n", p->name,
                     strerror(errno));
@@ -751,17 +757,17 @@ static int run_hardware(struct options *options, int fd, uint32_t mode_id)
             continue;
 
         if (mdc_fetch(fd, i, b->output_words,
-                      (uint32_t)(b->output_count * sizeof(uint32_t)),
+                      (uint32_t)(b->output_count * p->bytes_per_token),
                       &actual) != 0) {
             fprintf(stderr, "MDC_FETCH %s: %s\n",
                     p->name, strerror(errno));
             return -1;
         }
 
-        if (actual != b->output_count * sizeof(uint32_t)) {
+        if (actual != b->output_count * p->bytes_per_token) {
             fprintf(stderr, "%s: received %u bytes, expected %zu\n",
                     p->name, actual,
-                    b->output_count * sizeof(uint32_t));
+                    b->output_count * p->bytes_per_token);
             return -1;
         }
     }
