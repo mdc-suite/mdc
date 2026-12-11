@@ -855,6 +855,26 @@ public class ProtocolManager {
 	}
 	
 	/**
+	 * Return the operator that joins the reverse signals of the targets of a broadcast
+	 * connection: " ||" by default (active-high signal, such as a full flag), " &&" when
+	 * the signal has the invert attribute (active-low signal, such as the full_n of
+	 * Vitis HLS FIFOs: the source may write only when every target has room)
+	 * 
+	 * @param module
+	 * 				involved module label (actor, predecessor, successor)
+	 * @param commSigId
+	 * 				identifier of the communication signal
+	 * @return 
+	 * 				the Verilog operator placed between the target signals
+	 */
+	public String getBroadcastJoin(String module, String commSigId) {
+		if (modCommSignals.get(module).get(commSigId).containsKey(INV)) {
+			return " &&";
+		}
+		return " ||";
+	}
+
+	/**
 	 * Return true if the wrapper mapping signal is negated with respect to a channel
 	 * 
 	 * @param channel
