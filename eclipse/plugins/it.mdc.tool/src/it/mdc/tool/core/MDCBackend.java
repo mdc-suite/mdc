@@ -65,6 +65,11 @@ import it.mdc.tool.utility.FileCopier;
 import it.mdc.tool.utility.Printer;
 
 import java.io.File;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 import java.io.IOException;
 
 import net.sf.orcc.df.util.NetworkValidator;
@@ -1267,6 +1272,61 @@ public class MDCBackend extends AbstractBackend {
 	
 	
 	/**
+	 * Read the options saved in an Eclipse launch configuration file (.launch), with the
+	 * types the backend expects: String, Boolean, Integer, List and Map attributes
+	 * 
+	 * @param path
+	 * 		the launch configuration file
+	 * @return
+	 * 		the options map
+	 */
+	private Map<String, Object> readLaunchFile(String path) throws Exception {
+		Map<String, Object> result = new HashMap<String, Object>();
+		Element root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+				.parse(new File(path)).getDocumentElement();
+		NodeList nodes = root.getChildNodes();
+		for (int i = 0; i < nodes.getLength(); i++) {
+			if (!(nodes.item(i) instanceof Element)) {
+				continue;
+			}
+			Element attribute = (Element) nodes.item(i);
+			String key = attribute.getAttribute("key");
+			String value = attribute.getAttribute("value");
+			switch (attribute.getTagName()) {
+			case "stringAttribute":
+				result.put(key, value);
+				break;
+			case "booleanAttribute":
+				result.put(key, Boolean.valueOf(value));
+				break;
+			case "intAttribute":
+				result.put(key, Integer.valueOf(value));
+				break;
+			case "listAttribute":
+				List<String> list = new ArrayList<String>();
+				NodeList entries = attribute.getElementsByTagName("listEntry");
+				for (int j = 0; j < entries.getLength(); j++) {
+					list.add(((Element) entries.item(j)).getAttribute("value"));
+				}
+				result.put(key, list);
+				break;
+			case "mapAttribute":
+				Map<String, String> map = new HashMap<String, String>();
+				NodeList mapEntries = attribute.getElementsByTagName("mapEntry");
+				for (int j = 0; j < mapEntries.getLength(); j++) {
+					Element entry = (Element) mapEntries.item(j);
+					map.put(entry.getAttribute("key"), entry.getAttribute("value"));
+				}
+				result.put(key, map);
+				break;
+			default:
+				break;
+			}
+		}
+		return result;
+	}
+
+	/**
 	 *Start the MDC backend run
 	 *
 	 * @param context
@@ -1276,39 +1336,36 @@ public class MDCBackend extends AbstractBackend {
 	public Object start(IApplicationContext context) throws Exception {
 
 		Options options = new Options();
-		Option opt;
 
-		// Required command line arguments
-		opt = new Option("p", "project", true, "Project name");
-		opt.setRequired(true);
-		options.addOption(opt);
+		// -p and -o are required, unless a launch configuration (-L) gives them
+		options.addOption("L", "launch", true, "Eclipse launch configuration file (.launch) whose options are used; the other options override them");
+		options.addOption("p", "project", true, "Project name");
+		options.addOption("o", "output", true, "Output folder");
 
-		opt = new Option("o", "output", true, "Output folder");
-		opt.setRequired(true);
-		options.addOption(opt);
+		// options with a value
+		options.addOption("n", "numNets", true, "Number of networks (default: the number of network names)");
+		options.addOption("g", "mergeAlgo", true, "Merging process algorithm (EMPIRIC, MOREANO)");
+		options.addOption("y", "calType", true, "Sbox Cal type");
+		options.addOption("f", "protocolFile", true, "Hardware Communication protocol file");
+		options.addOption("l", "hdlCompLib", true, "HDL Component Library");
+		options.addOption("k", "coprType", true, "Coprocessor TIL type (MEMORY, STREAM)");
+		options.addOption("b", "folderBS", true, "Folder of Buffer Size Files");
+		options.addOption("s", "desFlow", true, "Type of design flow (ASIC, FPGA)");
+		options.addOption("c", "cgCells", true, "Clock gating cells number");
+		options.addOption("a", "areaFile", true, "Area profiler file");
+		options.addOption("w", "powerFile", true, "Power profiler file");
+		options.addOption("T", "timingFile", true, "Timing profiler file");
+		options.addOption("r", "profEffort", true, "Profiling effort");
+		options.addOption("z", "partname", true, "Xilinx Board partname");
+		options.addOption("d", "boardpart", true, "Xilinx Board boardpart");
 
-		// Optional command line arguments
-		options.addOption("n", "numNets", false, "Number of networks");
-		options.addOption("g", "mergeAlgo", false, "Merging process algorithm");
+		// switches
 		options.addOption("x", "sboxCal", false, "Generate sbox Cal");
-		options.addOption("y", "calType", false, "Sbox Cal type");
 		options.addOption("h", "writeHdl", false, "Write HDL top module");
-		options.addOption("f", "protocolFile", false, "Hardware Communication protocol file");
-		options.addOption("f", "hdlCompLib", false, "HDL Component Library");
-		options.addOption("i", "importBS", false, "Import Buffer Size Files");
-		options.addOption("b", "folderBS", false, "Folder of Buffer Size Files");
 		options.addOption("t", "genCopr", false, "Generate Coprocessor Template Layer");
-		options.addOption("k", "coprType", false, "Coprocessor TIL type");
 		options.addOption("e", "lrEn", false, "Enable logic regions computing");
-		options.addOption("s", "desFlow", false, "Type of design flow");
-		options.addOption("c", "cgCells", false, "Clock gating cells number");
+		options.addOption("i", "importBS", false, "Import Buffer Size Files");
 		options.addOption("m", "profileEn", false, "Profiler enable");
-		options.addOption("a", "areaFile", false, "Area profiler file");
-		options.addOption("w", "powerFile", false, "Power profiler file");
-		options.addOption("t", "timingFile", false, "Power profiler file");
-		options.addOption("r", "profEffort", false, "Profiling effort");
-		options.addOption("z", "partname", false, "Xilinx Board partname");
-		options.addOption("d", "boardpart", false, "Xilinx Board boardpart");
 
 		try {
 			
@@ -1318,38 +1375,64 @@ public class MDCBackend extends AbstractBackend {
 			CommandLine line = parser.parse(options, (String[]) context
 					.getArguments().get(IApplicationContext.APPLICATION_ARGS));
 
-			///<li> parse network names arguments
-			List<String> networkNames = new ArrayList<String>();
-			for (String arg : line.getArgs()) {
-				networkNames.add(arg);
-			}
-			/// <li> initialize options map
+			/// <li> initialize options map, from the launch configuration if any
 			Map<String, Object> optionMap = new HashMap<String, Object>();
-			
-			optionMap.put(PROJECT, line.getOptionValue('p'));
-			optionMap.put(OUTPUT_FOLDER, line.getOptionValue('o'));
-			optionMap.put("it.unica.diee.mdc.xdfNum", line.getOptionValue('n'));
-			optionMap.put("it.unica.diee.mdc.xdfList", networkNames);
-			optionMap.put("it.unica.diee.mdc.mergingAlgorithm", line.getOptionValue('g'));
-			optionMap.put("it.unica.diee.mdc.genCAL", line.getOptionValue('x'));
-			optionMap.put("it.unica.diee.mdc.calType", line.getOptionValue('y'));
-			optionMap.put("it.unica.diee.mdc.genHDL", line.getOptionValue('h'));
-			optionMap.put("it.unica.diee.mdc.protocolFile", line.getOptionValue('f'));
-			optionMap.put("it.mdc.tool.hdlCompLib", line.getOptionValue('l'));
-			optionMap.put("it.unica.diee.mdc.genCopr", line.getOptionValue('t'));
-			optionMap.put("it.unica.diee.mdc.coprType", line.getOptionValue('k'));
-			optionMap.put("it.mdc.tool.ipTgtBpart", line.getOptionValue('d'));
-			optionMap.put("it.mdc.tool.ipTgtPart", line.getOptionValue('z'));
-			optionMap.put("it.unica.diee.mdc.computeLogicRegions", line.getOptionValue('e'));
-			optionMap.put("it.unica.diee.mdc.importBufferSizeFileList", line.getOptionValue('i'));
-			optionMap.put("it.unica.diee.mdc.bufferSizeFilesFolder", line.getOptionValue('b'));
-			optionMap.put("it.unica.diee.mdc.flowType", line.getOptionValue('s'));
-			optionMap.put("it.unica.diee.mdc.fpgaCgCells", line.getOptionValue('c'));
-			optionMap.put("it.unica.diee.mdc.profile", line.getOptionValue('m'));
-			optionMap.put("it.unica.diee.mdc.areaFile", line.getOptionValue('a'));
-			optionMap.put("it.unica.diee.mdc.powerFile", line.getOptionValue('w'));
-			optionMap.put("it.unica.diee.mdc.timingFile", line.getOptionValue('t'));
-			optionMap.put("it.unica.diee.mdc.effort", line.getOptionValue('r'));
+			if (line.hasOption('L')) {
+				optionMap.putAll(readLaunchFile(line.getOptionValue('L')));
+			}
+			if (!optionMap.containsKey(PROJECT) && !line.hasOption('p')
+					|| !optionMap.containsKey(OUTPUT_FOLDER) && !line.hasOption('o')) {
+				throw new ParseException("a project (-p) and an output folder (-o) are required, directly or from -L");
+			}
+
+			///<li> parse network names arguments
+			if (line.getArgs().length > 0) {
+				StringBuilder networkNames = new StringBuilder();
+				for (String arg : line.getArgs()) {
+					networkNames.append(networkNames.length() > 0 ? ", " : "").append(arg);
+				}
+				// the backend splits this list on ", "
+				optionMap.put("it.unica.diee.mdc.xdfList", networkNames.toString());
+				optionMap.put("it.unica.diee.mdc.xdfNum", String.valueOf(line.getArgs().length));
+			}
+
+			// options with a value: given ones override the launch configuration
+			String[][] valueOptions = {
+					{"p", PROJECT}, {"o", OUTPUT_FOLDER},
+					{"n", "it.unica.diee.mdc.xdfNum"},
+					{"g", "it.unica.diee.mdc.mergingAlgorithm"},
+					{"y", "it.unica.diee.mdc.calType"},
+					{"f", "it.unica.diee.mdc.protocolFile"},
+					{"l", "it.mdc.tool.hdlCompLib"},
+					{"k", "it.unica.diee.mdc.tilType"},
+					{"b", "it.unica.diee.mdc.it.unica.diee.mdc.bufferSizeFilesFolder"},
+					{"s", "it.unica.diee.mdc.flowType"},
+					{"c", "it.unica.diee.mdc.fpgaCgCells"},
+					{"a", "it.unica.diee.mdc.areaFile"},
+					{"w", "it.unica.diee.mdc.powerFile"},
+					{"T", "it.unica.diee.mdc.timingFile"},
+					{"r", "it.unica.diee.mdc.effort"},
+					{"z", "it.mdc.tool.ipTgtPart"},
+					{"d", "it.mdc.tool.ipTgtBpart"}};
+			for (String[] opt : valueOptions) {
+				if (line.hasOption(opt[0])) {
+					optionMap.put(opt[1], line.getOptionValue(opt[0]));
+				}
+			}
+
+			// switches: the backend reads them as Boolean
+			String[][] switches = {
+					{"x", "it.unica.diee.mdc.genCAL"},
+					{"h", "it.unica.diee.mdc.genHDL"},
+					{"t", "it.unica.diee.mdc.genCopr"},
+					{"e", "it.unica.diee.mdc.computeLogicRegions"},
+					{"i", "it.unica.diee.mdc.importBufferSizeFileList"},
+					{"m", "it.unica.diee.mdc.profile"}};
+			for (String[] opt : switches) {
+				if (line.hasOption(opt[0])) {
+					optionMap.put(opt[1], Boolean.TRUE);
+				}
+			}
 			
 			try {
 				///<li> set options
@@ -1360,11 +1443,11 @@ public class MDCBackend extends AbstractBackend {
 			} catch (OrccRuntimeException e) {
 				OrccLogger.severeln(e.getMessage());
 				OrccLogger.severeln("Could not run the back-end with \""
-						+ networkNames + "\" :");
+						+ optionMap.get("it.unica.diee.mdc.xdfList") + "\" :");
 				OrccLogger.severeln(e.getLocalizedMessage());
 			} catch (Exception e) {
 				OrccLogger.severeln("Could not run the back-end with \""
-						+ networkNames + "\" :");
+						+ optionMap.get("it.unica.diee.mdc.xdfList") + "\" :");
 				OrccLogger.severeln(e.getLocalizedMessage());
 				e.printStackTrace();
 			}
