@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +33,7 @@ import net.sf.orcc.ir.Var;
 import net.sf.orcc.ir.util.IrUtil;
 import net.sf.orcc.util.OrccLogger;
 import org.eclipse.emf.ecore.EObject;
-
+import org.eclipse.emf.ecore.util.EcoreUtil;
 
 /**
  * Class able to merge a set of dataflow networks by sharing the
@@ -98,6 +99,11 @@ public class MoreanoMerger extends Merger {
    */
   Labeler labeler;
 
+  // Physical port names must be unique. Retain the original logical name
+  // separately so a later network can share a compatible renamed port.
+  private final Map<Port, String> originalBoundaryNames =
+      new IdentityHashMap<Port, String>();
+  
   ////////////////////////////////////////////////////////////////////////////////////////////////
 
   /**
@@ -206,6 +212,85 @@ public class MoreanoMerger extends Merger {
     return true;
   }
 
+  /** Return the logical name, even for an already renamed physical port. */
+  private String boundaryName(Port port) {
+    String name = originalBoundaryNames.get(port);
+    return name != null ? name : port.getName();
+  }
+
+  private boolean isNetworkInput(Port port) {
+    return currentDataflowNetwork.getInputs().contains(port) ||
+        multiDataflowNetwork.getInputs().contains(port);
+  }
+
+  private boolean isNetworkOutput(Port port) {
+    return currentDataflowNetwork.getOutputs().contains(port) ||
+        multiDataflowNetwork.getOutputs().contains(port);
+  }
+
+  /**
+   * Boundary ports are compatible only if their logical name, direction and
+   * complete ORCC type match. Do not rely on a label or bit width alone.
+   * Preserve the existing Labeler semantics for all actor endpoints.
+   */
+  private boolean sameEndpoint(Vertex left, Port leftPort,
+                               Vertex right, Port rightPort) {
+    if (left instanceof Port || right instanceof Port) {
+      if (!(left instanceof Port) || !(right instanceof Port)) {
+        return false;
+      }
+      Port a = (Port)left;
+      Port b = (Port)right;
+      return boundaryName(a).equals(boundaryName(b)) &&
+          ((isNetworkInput(a) && isNetworkInput(b)) ||
+           (isNetworkOutput(a) && isNetworkOutput(b))) &&
+          a.getType() != null && b.getType() != null &&
+          EcoreUtil.equals(a.getType(), b.getType());
+    }
+    return labeler.getLabel(left, leftPort)
+        .equals(labeler.getLabel(right, rightPort));
+  }
+
+  /** Within a network, a broadcast belongs to the same physical port. */
+  private boolean sameBroadcastSource(Connection a, Connection b) {
+    if (a.getSource() instanceof Port || b.getSource() instanceof Port) {
+      return a.getSource() == b.getSource();
+    }
+    return sameEndpoint(a.getSource(), a.getSourcePort(),
+                        b.getSource(), b.getSourcePort());
+  }
+
+  private boolean boundaryLabelInUse(String name) {
+    for (Vertex vertex : multiDataflowNetwork.getVertices()) {
+      if (name.equals(vertex.getLabel())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Like Empiric, rename incompatible same-name ports on insertion. Check
+   * every vertex label, not only the input/output list, because vertexMap
+   * and getVertex() use the same label namespace.
+   */
+  private Port copyBoundaryPort(Port original) {
+    Port copy = DfFactory.eINSTANCE.createPort(original);
+    String name = original.getName();
+    String uniqueName = name;
+    if (boundaryLabelInUse(uniqueName)) {
+      String base = name + "_" + currentDataflowNetwork.getSimpleName();
+      uniqueName = base;
+      int suffix = 1;
+      while (boundaryLabelInUse(uniqueName)) {
+        uniqueName = base + "_" + suffix++;
+      }
+    }
+    copy.setName(uniqueName);
+    originalBoundaryNames.put(copy, boundaryName(original));
+    return copy;
+  }
+  
   /**
    * Verify if two connections are broadcast connections that can be mapped
    * together
@@ -238,26 +323,17 @@ public class MoreanoMerger extends Merger {
     // iterate on the current dataflow network connections
     for (Connection oc1 : currentDataflowNetwork.getConnections()) {
       if (oc1.hasAttribute("broadcast") && !oc1.equals(c1)) {
-        Label ol1_src = labeler.getLabel(oc1.getSource(), oc1.getSourcePort());
-        Label l1_src = labeler.getLabel(c1.getSource(), c1.getSourcePort());
-        Label ol1_tgt = labeler.getLabel(oc1.getTarget(), oc1.getTargetPort());
+
         boolean isMapable = false;
-        if (ol1_src.equals(l1_src)) { // the current dataflow connection belongs
-                                      // to the same broadcast of c1
+        if (sameBroadcastSource(oc1, c1)) {
+          // The current connection belongs to the same broadcast as c1.
           for (Connection oc2 : multiDataflowConnections) {
             if (oc2.hasAttribute("broadcast") && !oc2.equals(c2)) {
-              Label ol2_src =
-                  labeler.getLabel(oc2.getSource(), oc2.getSourcePort());
-              Label l2_src =
-                  labeler.getLabel(c2.getSource(), c2.getSourcePort());
-              Label ol2_tgt =
-                  labeler.getLabel(oc2.getTarget(), oc2.getTargetPort());
-              if (ol2_src.equals(
-                      l2_src)) { // the multi dataflow connection belongs to the
-                                 // same broadcast of c2
-                if (ol2_src.equals(ol1_src) &&
-                    ol2_tgt.equals(ol1_tgt)) { // one of the broadcasts
-                                               // connections can be mapped
+            	if (sameBroadcastSource(oc2, c2)) {
+                    if (sameEndpoint(oc1.getSource(), oc1.getSourcePort(),
+                                     oc2.getSource(), oc2.getSourcePort()) &&
+                        sameEndpoint(oc1.getTarget(), oc1.getTargetPort(),
+                                     oc2.getTarget(), oc2.getTargetPort())) {              
                   isMapable = true;
                   removableConnection = oc2;
                   break;
@@ -480,12 +556,7 @@ public class MoreanoMerger extends Merger {
               source.getLabel())) { // source has not been already mapped in the
                                     // multi dataflow network
         if (source instanceof Port) { // source is an input port
-          mappedSource =
-              DfFactory.eINSTANCE.createPort(source.getAdapter(Port.class));
-          // TODO removed to share inputs by name for fair comparison with
-          // EmpiricMerger
-          /*mappedSource.setLabel("input_" + inputCount);
-          inputCount++;*/
+          mappedSource = copyBoundaryPort(source.getAdapter(Port.class));
           multiDataflowNetwork.addInput((Port)mappedSource);
         } else { // source is an actor instance
           Actor sourceActor = source.getAdapter(Actor.class);
@@ -527,12 +598,7 @@ public class MoreanoMerger extends Merger {
               target.getLabel())) { // target has not been already mapped in the
                                     // multi dataflow network
         if (target instanceof Port) { // target is an output port
-          mappedTarget =
-              DfFactory.eINSTANCE.createPort(target.getAdapter(Port.class));
-          // TODO removed to share outputs by name for fair comparison with
-          // EmpiricMerger
-          /*mappedTarget.setLabel("output_" + outputCount);
-          outputCount++;*/
+          mappedTarget = copyBoundaryPort(target.getAdapter(Port.class));          
           multiDataflowNetwork.addOutput((Port)mappedTarget);
         } else { // target is an actor instance
           Actor targetActor = target.getAdapter(Actor.class);
@@ -615,8 +681,7 @@ public class MoreanoMerger extends Merger {
       if (!vertexMap.containsKey(vertex.getLabel())) {
         for (Vertex mappedVertex : multiDataflowNetwork.getVertices()) {
           if (!vertexMap.containsValue(mappedVertex.getLabel())) {
-            if (labeler.getLabel(vertex, null)
-                    .equals(labeler.getLabel(mappedVertex, null))) {
+        	  if (sameEndpoint(vertex, null, mappedVertex, null)) {
               mappedVertex.setAttribute("shared", "2");
               vertexMap.put(vertex.getLabel(), mappedVertex.getLabel());
               OrccLogger.traceln("map " + vertex + " to " + mappedVertex);
@@ -773,11 +838,10 @@ public class MoreanoMerger extends Merger {
     // find compatibility graph nodes (feasible mappings)
     for (Connection c1 : currentDataflowNetwork.getConnections()) {
       for (Connection c2 : multiDataflowNetwork.getConnections()) {
-        if (labeler.getLabel(c1.getSource(), c1.getSourcePort())
-                .equals(labeler.getLabel(c2.getSource(), c2.getSourcePort()))) {
-          if (labeler.getLabel(c1.getTarget(), c1.getTargetPort())
-                  .equals(
-                      labeler.getLabel(c2.getTarget(), c2.getTargetPort()))) {
+    	  if (sameEndpoint(c1.getSource(), c1.getSourcePort(),
+                  		c2.getSource(), c2.getSourcePort())) {
+    		  if (sameEndpoint(c1.getTarget(), c1.getTargetPort(),
+    				  		c2.getTarget(), c2.getTargetPort())) {        
             if (((c1.getSource().equals(c1.getTarget())) &&
                  (c2.getSource().equals(c2.getTarget()))) ||
                 (!(c1.getSource().equals(c1.getTarget())) &&

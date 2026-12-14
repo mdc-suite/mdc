@@ -21,6 +21,36 @@ public final class CoprocessorSpec {
             throw new IllegalArgumentException("KV260 token width must be between 1 and 128 bits: " + tokenBits);
         return tokenBits <= 32 ? 32 : tokenBits <= 64 ? 64 : 128;
     }
+    private final int linuxDmaBufferBytes =
+    	    configuredLinuxDmaBufferBytes();
+
+    	private static int configuredLinuxDmaBufferBytes() {
+    	    final int defaultBytes = 512 * 1024;
+    	    final int maxBytes = (1 << 23) - 16;
+
+    	    String value = System.getProperty("mdc.dma.buffer.bytes");
+
+    	    if (value == null)
+    	        value = System.getenv("MDC_DMA_BUFFER_BYTES");
+
+    	    if (value == null)
+    	        return defaultBytes;
+
+    	    final int bytes;
+
+    	    try {
+    	        bytes = Integer.parseInt(value.trim());
+    	    } catch (NumberFormatException e) {
+    	        throw new IllegalArgumentException(
+    	            "Invalid DMA buffer capacity: " + value, e);
+    	    }
+
+    	    if (bytes < 16 || bytes > maxBytes || bytes % 16 != 0)
+    	        throw new IllegalArgumentException(
+    	            "Unsupported DMA buffer capacity: " + bytes);
+
+    	    return bytes;
+    	}
     public static final int LEGACY_OUTPUT_COUNTER_BITS = 8;
     public static final int OUTPUT_COUNTER_BITS = 32;
     public static final long CONTROL_BASE = 0xA0010000L;
@@ -168,7 +198,7 @@ public final class CoprocessorSpec {
                 "control_address_bits", 16, "clock_mhz", 100,
                 "ddr_low_base", "0x00000000", "ddr_low_range", "0x80000000"),
                 "linux_driver", object("abi_version", 1, "device", "/dev/mdc_accel0",
-            	"buffer_bytes_per_channel", 65536, "dma_mask_bits", 32, "completion", "polling",
+            	"buffer_bytes_per_channel", linuxDmaBufferBytes, "dma_mask_bits", 32, "completion", "polling",
             	"legacy_uniss_abi_compatible", false, "deployment_verified", false),            
             "integration", object("kv260_tcl_consumes_shared_spec", true, "legacy_driver_consumes_manifest", false,
             		"kernel_uapi_version", 1, "linux_driver_consumes_shared_spec", true,
