@@ -26,13 +26,22 @@ public final class AcceleratorManifestPrinter {
 
     public static boolean supports(String part, String processor, String coupling, Boolean dma) {
         return part != null && part.startsWith("xck26") && "ARM".equals(processor)
-            && "s".equals(coupling) && Boolean.TRUE.equals(dma);
+            && ("s".equals(coupling) || "mm".equals(coupling) || "ddr".equals(coupling));
     }
 
     public static void write(Path outputRoot, Network network, String part, String board,
             Map<Port,Integer> inputs, Map<Port,Integer> outputs,
             Map<String,Map<String,String>> vertexMaps, ConfigManager configs,
             ProtocolManager protocol, boolean hasSwitches, boolean preMerged)
+            throws IOException {
+        write(outputRoot, network, part, board, inputs, outputs, vertexMaps, configs,
+            protocol, hasSwitches, preMerged, null);
+    }
+
+    public static void write(Path outputRoot, Network network, String part, String board,
+            Map<Port,Integer> inputs, Map<Port,Integer> outputs,
+            Map<String,Map<String,String>> vertexMaps, ConfigManager configs,
+            ProtocolManager protocol, boolean hasSwitches, boolean preMerged, Map<String,Object> options)
             throws IOException {
         Path destination = outputRoot.resolve("accelerator.json");
         // Remove an earlier run's manifest so a failed extraction cannot leave
@@ -91,6 +100,10 @@ public final class AcceleratorManifestPrinter {
             CoprocessorSpec spec = new CoprocessorSpec(network.getSimpleName(), part, board,
                 hasSwitches, ports, modes, warnings);
             Files.createDirectories(outputRoot);
+            if (options != null && KriaFramePrinter.selected(options)) {
+                KriaFramePrinter.write(outputRoot, spec, options);
+                return;
+            }
             // Both JSON and Tcl settings are serialized from this same typed model.
             Kv260ScriptPrinter.write(outputRoot, spec);            
             Path temporary = Files.createTempFile(outputRoot, ".accelerator-", ".json.tmp");

@@ -1,5 +1,6 @@
 package it.mdc.tool.core;
 
+import it.mdc.tool.prototyping.XdfFrameCounts;
 import static it.mdc.tool.profiling.Profiler.DONT_MERGE;
 import static net.sf.orcc.OrccLaunchConstants.BACKEND;
 import static net.sf.orcc.OrccLaunchConstants.OUTPUT_FOLDER;
@@ -622,10 +623,10 @@ public class MDCBackend extends AbstractBackend {
     // KV260_STABLE_INTERFACE_V1
     // Canonical external ABI before ANY printer assigns positional channels.
     // ECollections.sort uses moves, preserving EMF containment/references.
-    if (genCopr && "STREAM".equals(coprType) &&
+    if (genCopr &&
         it.mdc.tool.prototyping.AcceleratorManifestPrinter.supports(
             (String)getOptions().get("it.mdc.tool.ipTgtPart"),
-            (String)getOptions().get("it.mdc.tool.ipProc"), "s",
+            (String)getOptions().get("it.mdc.tool.ipProc"), "STREAM".equals(coprType) ? "s" : "mm",
             (Boolean)getOptions().get("it.mdc.tool.ipEnDma"))) {
       java.util.Comparator<net.sf.orcc.df.Port> byName =
           new java.util.Comparator<net.sf.orcc.df.Port>() {
@@ -880,7 +881,20 @@ public class MDCBackend extends AbstractBackend {
       if (genCopr) {
         // TODO  to uniform the networks name for the config id (currently they
         // include the path)
-        hdlWriter.generateCopr(lutsToGen, networkVertexMap, getOptions(), enPreMerge);
+        Map<String,Object> coprOptions = new HashMap<>(getOptions());
+        if (it.mdc.tool.prototyping.KriaFramePrinter.selected(coprOptions)) {
+          XdfFrameCounts counts = null;
+          for (IFile source : inputFileList) {
+            try (java.io.InputStream xdf = source.getContents()) {
+              XdfFrameCounts pair = XdfFrameCounts.read(xdf);
+              counts = counts == null ? pair : counts.requireSame(pair);
+            } catch (Exception ex) {
+              throw new IllegalArgumentException(source.getName() + ": " + ex.getMessage(), ex);
+            }
+          }
+          coprOptions.put(XdfFrameCounts.KEY, counts);
+        }
+        hdlWriter.generateCopr(lutsToGen, networkVertexMap, coprOptions, enPreMerge);
       }
 
       if (!genCopr && enArtico) {
@@ -1031,6 +1045,9 @@ public class MDCBackend extends AbstractBackend {
     		genCopr = systemGeneration && acceleratorIpGeneration;
       if (genCopr) {
         coprType = getOption("it.unica.diee.mdc.tilType", "<unknown>");
+        // Directory layout and configNetID use the memory family for direct DDR.
+        // Leave the launch option intact for PlatformComposer.
+        if ("DIRECT-DDR".equals(coprType)) coprType = "MEMORY-MAPPED";
       }
       enMon = getOption("it.unica.diee.mdc.monitoring", false);
       enArtico = getOption("it.unica.diee.mdc.artico", false);
@@ -1070,6 +1087,10 @@ public class MDCBackend extends AbstractBackend {
 
     final Result result =
         FilesManagerMdc.extract("/bundle/README.txt", outputPath);
+
+    // Legacy extraction runs AFTER generateCopr and would overwrite KV260 RTL.
+    if (genCopr && it.mdc.tool.prototyping.KriaFramePrinter.selected(getOptions()))
+      return result;
 
     String prefix = "";
     if (genCopr) {

@@ -617,6 +617,25 @@ public abstract class PlatformComposer {
     Boolean enDma = (Boolean)options.get("it.mdc.tool.ipEnDma");
     String boardpart = (String)options.get("it.mdc.tool.ipTgtBpart");
     String partname = (String)options.get("it.mdc.tool.ipTgtPart");
+    if ("DIRECT-DDR".equals(type) &&
+        !it.mdc.tool.prototyping.KriaFramePrinter.selected(options))
+      throw new IOException("DIRECT-DDR requires ARM and xck26 on KV260");
+    if (it.mdc.tool.prototyping.KriaFramePrinter.selected(options)) {
+      if (Boolean.TRUE.equals(options.get("it.unica.diee.mdc.monitoring")))
+        throw new IOException("Disable monitoring for KV260 frame interfaces");
+      if (Boolean.TRUE.equals(options.get("it.mdc.tool.powOpt")) &&
+          Boolean.TRUE.equals(options.get("it.unica.diee.mdc.computeLogicRegions")))
+        throw new IOException("Disable logic-region gating for single-clock KV260 frame interfaces");
+      File root = new File(hdlPath).getAbsoluteFile().getParentFile().getParentFile();
+      Map<Port,Integer> ins = new LinkedHashMap<>();
+      Map<Port,Integer> outs = new LinkedHashMap<>();
+      for (Port p : network.getInputs()) ins.put(p, ins.size());
+      for (Port p : network.getOutputs()) outs.put(p, outs.size());
+      AcceleratorManifestPrinter.write(root.toPath(), network, partname, boardpart,
+          ins, outs, networkVertexMap, configManager, protocolManager,
+          !luts.isEmpty(), enPreMerge, options);
+      return;
+    }
     //	Enable Monitoring
     Boolean enableMonitoring =
         (Boolean)options.get("it.unica.diee.mdc.monitoring");

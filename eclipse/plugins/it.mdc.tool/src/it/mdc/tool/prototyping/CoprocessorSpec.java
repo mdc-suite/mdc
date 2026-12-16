@@ -141,6 +141,11 @@ public final class CoprocessorSpec {
         for (int i=0; i<kv.length; i+=2) result.put((String)kv[i], kv[i+1]);
         return result;
     }
+    static String encode(Map<String,Object> doc) {
+        StringBuilder out = new StringBuilder();
+        json(doc, out, 0);
+        return out.append('\n').toString();
+    }
     public Map<String,Object> toDocument() {
         List<Object> portRows = new ArrayList<>(), modeRows = new ArrayList<>(), dmaRows = new ArrayList<>();
         List<Object> registers = new ArrayList<>();

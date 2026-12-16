@@ -1,0 +1,20 @@
+/dts-v1/;
+/plugin/;
+/* Apply only after loading the matching bitstream and confirming PL clocks. */
+/ {
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            #address-cells = <2>;
+            #size-cells = <2>;
+            mdc_stream: mdc-stream-nodma@a0010000 {
+                compatible = "mdc,kv260-@ARCH@-frame-v1";
+                status = "okay";
+                reg = <0 0xa0010000 0 0x10000>,
+                      <0 0xa0000000 0 0x10000>,
+                      <0 0xa0020000 0 0x10000>;
+                reg-names = "control", "fifo-control", "fifo-data";
+            };
+        };
+    };
+};

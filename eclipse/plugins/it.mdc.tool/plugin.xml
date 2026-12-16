@@ -351,7 +351,7 @@
         <checkBox>
             <option
                   defaultValue="MEMORY-MAPPED"
-                  description="Typology of the coprocessor TIL: it can be memory-mapped or stream-based."
+                  description="DIRECT-DDR requires KV260 and ARM. It ignores Adopt DMA. MEMORY-MAPPED with DMA selects CDMA on KV260."
                   id="it.unica.diee.mdc.tilType"
                   name="Processor-Coprocessor Coupling">
                	<comboBox>
@@ -361,6 +361,7 @@
                   	<comboBoxItem
                         id="STREAM">
                   	</comboBoxItem>
+                    <comboBoxItem id="DIRECT-DDR"></comboBoxItem>
                	</comboBox>
             </option>
             <option
